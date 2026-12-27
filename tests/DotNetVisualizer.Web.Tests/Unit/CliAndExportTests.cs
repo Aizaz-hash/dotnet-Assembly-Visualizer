@@ -134,6 +134,37 @@ namespace DotNetVisualizer.Web.Tests.Unit
             Assert.Equal(expected, code);
         }
 
+        [Theory]
+        [InlineData("--manifest")]
+        [InlineData("--fail-on")]
+        [InlineData("--max-level")]
+        [InlineData("--sarif")]
+        [InlineData("--sbom")]
+        [InlineData("--json")]
+        public async Task An_option_without_its_value_is_a_usage_error(string option)
+        {
+            // last argument, followed by another option, or an empty string (an unset CI variable)
+            foreach (var args in new[] { new[] { option }, new[] { option, "--quiet" }, new[] { option, "" } })
+            {
+                var (code, _, error) = await Run(new FakeOsvClient(), args.Prepend(Assembly()).ToArray());
+
+                Assert.Equal(CliScan.UsageOrInputError, code);
+                Assert.Contains($"{option} needs a value.", error);
+            }
+        }
+
+        [Theory]
+        [InlineData("--sarif")]
+        [InlineData("--sbom")]
+        [InlineData("--json")]
+        public async Task An_output_path_that_cannot_be_written_is_reported_not_thrown(string option)
+        {
+            var (code, _, error) = await Run(new FakeOsvClient(), Assembly(), option, _dir);   // a folder, not a file
+
+            Assert.Equal(CliScan.UsageOrInputError, code);
+            Assert.Contains("Could not write an output file", error);
+        }
+
         [Fact]
         public async Task A_clean_scan_exits_zero()
         {
