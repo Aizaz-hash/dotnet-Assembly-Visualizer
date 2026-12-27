@@ -47,7 +47,7 @@ namespace DotNetVisualizer.Web.Services.Cli
                 {
                     // a missing value must not be skipped silently, or swallow the option that follows
                     case "--manifest" or "--fail-on" or "--max-level" or "--sarif" or "--sbom" or "--json"
-                        when i + 1 >= args.Length || args[i + 1].Length == 0 || args[i + 1].StartsWith("--"):
+                        when i + 1 >= args.Length || args[i + 1].Length == 0 || args[i + 1].StartsWith("--") || args[i + 1].Equals("-h", StringComparison.OrdinalIgnoreCase):
                         return Fail(error, $"{a} needs a value.");
                     case "--manifest": manifestPath = Next(); break;
                     case "--fail-on": failOn = (Next() ?? "").ToLowerInvariant(); break;
@@ -127,7 +127,7 @@ namespace DotNetVisualizer.Web.Services.Cli
                 if (sarifPath != null) File.WriteAllText(sarifPath, ReportExporters.Serialize(ReportExporters.Sarif(report, file)));
                 if (sbomPath != null) File.WriteAllText(sbomPath, ReportExporters.Serialize(ReportExporters.CycloneDx(report, assemblyName)));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Fail(error, "Could not write an output file: " + ex.Message); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return Fail(error, "Could not write an output file: " + ex.Message); }
 
             if (!quiet) Print(report, file, manifestUsed, output);
 

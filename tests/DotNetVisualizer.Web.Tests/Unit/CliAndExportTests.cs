@@ -144,7 +144,7 @@ namespace DotNetVisualizer.Web.Tests.Unit
         public async Task An_option_without_its_value_is_a_usage_error(string option)
         {
             // last argument, followed by another option, or an empty string (an unset CI variable)
-            foreach (var args in new[] { new[] { option }, new[] { option, "--quiet" }, new[] { option, "" } })
+            foreach (var args in new[] { new[] { option }, new[] { option, "--quiet" }, new[] { option, "-h" }, new[] { option, "-H" }, new[] { option, "" } })
             {
                 var (code, _, error) = await Run(new FakeOsvClient(), args.Prepend(Assembly()).ToArray());
 
@@ -159,10 +159,14 @@ namespace DotNetVisualizer.Web.Tests.Unit
         [InlineData("--json")]
         public async Task An_output_path_that_cannot_be_written_is_reported_not_thrown(string option)
         {
-            var (code, _, error) = await Run(new FakeOsvClient(), Assembly(), option, _dir);   // a folder, not a file
+            // a folder instead of a file, and a path the system rejects outright
+            foreach (var path in new[] { _dir, Path.Combine(_dir, "bad\0name") })
+            {
+                var (code, _, error) = await Run(new FakeOsvClient(), Assembly(), option, path);
 
-            Assert.Equal(CliScan.UsageOrInputError, code);
-            Assert.Contains("Could not write an output file", error);
+                Assert.Equal(CliScan.UsageOrInputError, code);
+                Assert.Contains("Could not write an output file", error);
+            }
         }
 
         [Fact]
