@@ -169,6 +169,24 @@ namespace DotNetVisualizer.Web.Tests.Unit
             }
         }
 
+        [Theory]
+        [InlineData("assembly")]
+        [InlineData("manifest")]
+        public async Task A_file_without_read_permission_is_reported_not_thrown(string which)
+        {
+            if (OperatingSystem.IsWindows()) return;   // Unix file modes only
+            var assembly = Assembly();
+            var manifest = ManifestFile();
+            var locked = which == "assembly" ? assembly : manifest;
+            File.SetUnixFileMode(locked, UnixFileMode.None);
+
+            var (code, _, error) = await Run(new FakeOsvClient(), assembly, "--manifest", manifest);
+
+            Assert.Equal(CliScan.UsageOrInputError, code);
+            Assert.Contains("Could not read", error);
+            Assert.Contains(locked, error);
+        }
+
         [Fact]
         public async Task A_clean_scan_exits_zero()
         {

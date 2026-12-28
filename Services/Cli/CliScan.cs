@@ -82,7 +82,7 @@ namespace DotNetVisualizer.Web.Services.Cli
                 assemblyName = AssemblyReferenceReader.ReadAssemblyName(md);
                 targetFramework = AssemblyReferenceReader.ReadOrInferTargetFramework(md, out _);
             }
-            catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException)
+            catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 return Fail(error, $"Could not read {assemblyPath}: {ex.Message}");
             }
@@ -101,7 +101,7 @@ namespace DotNetVisualizer.Web.Services.Cli
                     extra = DependencyManifestReader.Read(ms, "deps-file");
                     manifestUsed = manifestPath;
                 }
-                catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or IOException)
+                catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
                 {
                     return Fail(error, $"Could not read the manifest {manifestPath}: {ex.Message}");
                 }
