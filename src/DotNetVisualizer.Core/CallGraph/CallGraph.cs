@@ -30,6 +30,11 @@ public sealed class CallGraph
     public List<MethodNode> MethodNodes { get; init; } = new();
     public List<MethodEdge> MethodEdges { get; init; } = new();
     public List<(string From, string To)> CallPairs { get; init; } = new();
+    /// <summary>
+    /// Calls on an interface or abstract method, paired with each implementation in this assembly. Which one runs is only known at
+    /// run time, so these are kept apart from <see cref="CallPairs"/>.
+    /// </summary>
+    public List<(string From, string To)> MayCallPairs { get; init; } = new();
     /// <summary>method id -> label and owning class</summary>
     public Dictionary<string, (string Name, string Class)> MethodDisplay { get; init; } = new();
     public Dictionary<(RiskyApiRule Rule, string Api), RiskHit> RiskHits { get; init; } = new();
@@ -54,5 +59,72 @@ public sealed class CallGraph
             callees.Add(to);
         }
         return adjacency;
+    }
+
+    /// <summary>
+    /// Loops that need a "may call" edge. Loops that share methods form one tangle, and each tangle gives its shortest loop (in
+    /// the detector's form, first element repeated at the end) and its number of methods: one edge into a much-implemented
+    /// interface can otherwise mean thousands of loops.
+    /// </summary>
+    public List<(List<string> Loop, int TangledMethods)> FindPossibleCycles()
+    {
+        var group = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // union-find over the methods of the loops
+        string Root(string method)
+        {
+            while (!group[method].Equals(method, StringComparison.OrdinalIgnoreCase)) method = group[method] = group[group[method]];
+            return method;
+        }
+
+        var loops = LoopsPerMayCall();
+        foreach (var loop in loops)
+            foreach (var method in loop)
+            {
+                if (!group.ContainsKey(method)) group[method] = method;
+                group[Root(method)] = Root(loop[0]);
+            }
+
+        var sizes = group.Keys.ToList().GroupBy(Root, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        return loops.GroupBy(loop => Root(loop[0]), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.OrderBy(l => l.Count).ThenBy(l => string.Join("\n", l.OrderBy(m => m, StringComparer.Ordinal)), StringComparer.Ordinal).First(), sizes[g.Key]))
+            .ToList();
+    }
+
+    /// <summary>For each "may call" edge in a loop, the shortest way back. Searched edge by edge, because the detector visits a method
+    /// once and a certain loop could hide them.</summary>
+    private List<List<string>> LoopsPerMayCall()
+    {
+        var adjacency = BuildAdjacencyList();
+        foreach (var (from, to) in MayCallPairs)
+        {
+            if (!adjacency.TryGetValue(from, out var callees))
+                adjacency[from] = callees = new List<string>();
+            callees.Add(to);
+        }
+
+        var cycles = new List<List<string>>();
+        // one breadth-first search per implementation answers every caller of it
+        foreach (var edges in MayCallPairs.GroupBy(p => p.To, StringComparer.OrdinalIgnoreCase))
+        {
+            var wanted = new HashSet<string>(edges.Select(e => e.From), StringComparer.OrdinalIgnoreCase);
+            var cameFrom = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { [edges.Key] = null };
+            var queue = new Queue<string>();
+            queue.Enqueue(edges.Key);
+            while (queue.Count > 0 && wanted.Count > 0)
+            {
+                var node = queue.Dequeue();
+                if (wanted.Remove(node))
+                {
+                    var cycle = new List<string>();
+                    for (string? step = node; step != null; step = cameFrom[step]) cycle.Add(step);
+                    cycle.Reverse();                    // implementation ... caller
+                    cycle.Add(edges.Key);               // and the may-call edge closes it
+                    cycles.Add(cycle);
+                }
+                if (!adjacency.TryGetValue(node, out var next)) continue;
+                foreach (var callee in next)
+                    if (!cameFrom.ContainsKey(callee)) { cameFrom[callee] = node; queue.Enqueue(callee); }
+            }
+        }
+        return cycles;
     }
 }

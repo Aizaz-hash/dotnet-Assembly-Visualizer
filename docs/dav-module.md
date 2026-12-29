@@ -12,6 +12,8 @@ Checks a .NET assembly **without running it**: risky API calls, known vulnerabil
 
 Risky APIs are **leads for a review**, not proven vulnerabilities. A circular dependency is a design smell, not a vulnerability, so it never changes the result.
 
+Some loops only close through a call on an interface or abstract method, where the implementation is chosen at run time. Their title ends in *(through a may-call edge)* and the result object has `ThroughMayCall` set. Such loops that share methods are reported once, as the shortest one, with `TangledMethods` giving the size of the tangle. Delegates, generic interfaces and interfaces from other assemblies are not followed.
+
 ## Install
 
 The module is a folder. Download `Dav-<version>.zip` from the release, unpack it, and import it:

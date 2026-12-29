@@ -29,6 +29,7 @@ public static class CallGraphReader
         var methodIdsByClass = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var methodEdges = new List<MethodEdge>();
         var callPairs = new List<(string From, string To)>();
+        var virtualCallSites = new List<(string Caller, MethodDefinitionHandle Called)>();   // callvirt on an interface or abstract method
         // Constructors are only listed when something calls them or they call something: a compiler-generated default
         // constructor that just calls object() would otherwise add a meaningless node to every class.
         var pendingConstructors = new List<(string Id, MethodNode Node, string Name, string Class)>();
@@ -258,6 +259,16 @@ public static class CallGraphReader
                         riskByToken[metadataToken] = risk = FindRisk(mdReader, calledEntityHandle);
                     if (risk != null) RecordRisk(riskHits, risk.Value, item.CallerMethodId);
 
+                    if (opCode.Value == OpCodes.Callvirt.Value)
+                    {
+                        var called = calledEntityHandle.Kind == HandleKind.MethodSpecification
+                            ? mdReader.GetMethodSpecification((MethodSpecificationHandle)calledEntityHandle).Method
+                            : calledEntityHandle;
+                        if (called.Kind == HandleKind.MethodDefinition &&
+                            (mdReader.GetMethodDefinition((MethodDefinitionHandle)called).Attributes & MethodAttributes.Abstract) != 0)
+                            virtualCallSites.Add((item.CallerMethodId, (MethodDefinitionHandle)called));
+                    }
+
                     // The same callee is referenced from many call sites; resolve each metadata token only once.
                     bool alreadyResolved = resolvedCallTargets.TryGetValue(metadataToken, out var resolved);
                     string calleeMethodId = alreadyResolved ? resolved.Id : string.Empty;
@@ -389,10 +400,33 @@ public static class CallGraphReader
                 unreadableBodies++;
             }
         }
+        // Implementations are resolved after the scan: every method has its id by then.
+        var mayCallPairs = new List<(string From, string To)>();
+        var mayCallTargets = new MayCallTargets(mdReader);
+        foreach (var (caller, called) in virtualCallSites)
+        {
+            try
+            {
+                foreach (var target in mayCallTargets.Of(called))
+                    if (tokenToUniqueMethodIdMap.TryGetValue(target, out var to) && !to.Equals(caller, StringComparison.OrdinalIgnoreCase)
+                        && edgeKeySet.Add($"{caller}|{to}"))        // a pair that is already a certain call stays only that
+                        mayCallPairs.Add((caller, to));
+            }
+            catch
+            {
+                skippedMethods++;
+            }
+        }
+
         var connected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (from, to) in callPairs) { connected.Add(from); connected.Add(to); }
+        var mayConnected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (from, to) in mayCallPairs) { mayConnected.Add(from); mayConnected.Add(to); }
         foreach (var (id, node, ctorName, ctorClass) in pendingConstructors)
+        {
             if (connected.Contains(id)) { methodNodes.Add(node); methodDisplay[id] = (ctorName, ctorClass); }
+            else if (mayConnected.Contains(id)) methodNodes.Add(node);   // a node for the edge, but the metrics stay as they were
+        }
 
         mark?.Invoke("call analysis (IL scan)");
 
@@ -404,6 +438,7 @@ public static class CallGraphReader
             MethodNodes = methodNodes,
             MethodEdges = methodEdges,
             CallPairs = callPairs,
+            MayCallPairs = mayCallPairs,
             MethodDisplay = methodDisplay,
             RiskHits = riskHits,
             MethodMetrics = methodMetrics,
