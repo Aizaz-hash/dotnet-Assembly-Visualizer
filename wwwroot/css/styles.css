@@ -397,6 +397,8 @@ body { font-size: 14px; }
 .view-hint { font-size: 12.5px; }
 .seg-btn { padding: 5px 14px; font-size: 13.5px; }
 .legend-inline { font-size: 12.5px; }
+.lg.lg-may { border-width: 0 0 2px 0; border-style: dotted; border-color: var(--muted); border-radius: 0; vertical-align: middle; }
+.chain-possible { color: var(--muted); font-family: system-ui, sans-serif; line-height: 1.4; margin-top: 4px; }
 .lg { width: 13px; height: 13px; }
 .cycle-link { font-size: 12.5px; padding: 2px 10px; }
 

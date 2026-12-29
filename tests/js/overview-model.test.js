@@ -47,6 +47,11 @@ test('the vulnerability card follows the background scan: not scanned, scanning,
     assert.equal(card({ ...base, vuln: { state: 'done', open: 1, urgent: 0 } }, 'vulns').tone, '');
 });
 
+test('the circular chains card says how many of them are only possible', () => {
+    assert.equal(card({ ...base, cycles: 3, possibleCycles: 2 }, 'cycles').hint, '2 only possible - open Circular Dependencies');
+    assert.equal(card({ ...base, cycles: 3 }, 'cycles').hint, 'open Circular Dependencies');
+});
+
 test('cycles and risky calls are highlighted only when there are some; older analyses without metrics still render', () => {
     assert.equal(card(base, 'cycles').tone, '');
     assert.equal(card({ ...base, cycles: 2, risky: 5 }, 'cycles').tone, 'warn');

@@ -92,7 +92,7 @@ function renderOverview() {
     const cards = el('div', 'risky-counts ov-cards');
     const methods = rawAssemblyData.methodGraph ? rawAssemblyData.methodGraph.nodes.length : 0;
     OverviewModel.glanceCards({
-        types: typeNodes.size, methods, namespaces: new Set(nsOf.values()).size, cycles: cycles.length,
+        types: typeNodes.size, methods, namespaces: new Set(nsOf.values()).size, cycles: cycles.length, possibleCycles: cycles.filter(c => c.possible).length,
         risky: (rawAssemblyData.riskyApis || []).length, metrics: rawAssemblyData.metrics || null,
         unreferenced: (rawAssemblyData.deadCode || []).length, vuln: overviewVulnState()
     }).forEach(c => {

@@ -74,6 +74,9 @@ public class AssemblyAnalyzerService : IAssemblyAnalyzer
         // DETECT CIRCULAR DEPENDENCIES
         timer.Mark("graph construction");
         List<List<string>> detectedDeadlocks = _detector.DetectCycles(methodAdjacencyList);
+        var possibleDeadlocks = graph.FindPossibleCycles();   // loops that need a "may call" edge, one per tangle
+        // method ids are unique ignoring case (see CallGraphReader), so the lookup must ignore it too
+        var nodeIndex = graph.MethodNodes.Select((n, i) => (n.Id, i)).ToDictionary(x => x.Id, x => x.i, StringComparer.OrdinalIgnoreCase);
         timer.Mark("cycle detection");
 
         var references = AssemblyReferenceReader.Read(mdReader);
@@ -97,6 +100,12 @@ public class AssemblyAnalyzerService : IAssemblyAnalyzer
             },
 
             deadlocks = detectedDeadlocks,
+
+            // calls on an interface or abstract method to each implementation: kept apart, only the run time knows which one runs
+            // each one is [from, to] as positions in methodGraph.nodes: a large library has ~100k, too many to repeat the ids
+            mayCalls = graph.MayCallPairs.Where(p => nodeIndex.ContainsKey(p.From) && nodeIndex.ContainsKey(p.To))   // a method a damaged file left without a node
+                .Select(p => new[] { nodeIndex[p.From], nodeIndex[p.To] }).ToList(),
+            possibleDeadlocks = possibleDeadlocks.Select(c => new { loop = c.Loop, tangled = c.TangledMethods }).ToList(),
 
             // Assembly references (name + assembly version); shown by the vulnerability view as an inventory.
             references,
@@ -133,6 +142,7 @@ public class AssemblyAnalyzerService : IAssemblyAnalyzer
             {
                 referenceAssembly = AssemblyReferenceReader.IsReferenceAssembly(mdReader),
                 skippedTypes = graph.Skipped.Types, skippedMethods = graph.Skipped.Methods, skippedInterfaces = graph.Skipped.Interfaces, unreadableBodies = graph.Skipped.Bodies,
+                mayCallsTruncated = graph.MayCallsTruncated,
                 // true only when every type, member and method body could be read
                 complete = graph.Skipped.Complete
             },

@@ -1,3 +1,4 @@
+using System;
 using DotNetVisualizer.Core;
 using DotNetVisualizer.Core.Checks;
 using Xunit;
@@ -38,6 +39,13 @@ namespace DotNetVisualizer.Web.Tests.MayCallShapes
     public class Middle<T> : Handler { public override void Handle() { } }
     public class Leaf : Middle<int> { public override void Handle() { } }
     public class HandlerCaller { public void Go(Handler h) => h.Handle(); }
+
+    // Two methods whose names differ only in case: their lambdas get the same id, apart from the case.
+    public class CaseNames
+    {
+        public void Sweep(int[] items, Shape s) => Array.ForEach(items, _ => s.Draw());
+        public void sweep(int[] items, Handler h) => Array.ForEach(items, _ => h.Handle());
+    }
 
     public interface IStep { void Step(); }
     public class Decorator : IStep
@@ -154,6 +162,28 @@ namespace DotNetVisualizer.Web.Tests.Unit
         [Fact]
         public void A_loop_that_is_the_whole_tangle_says_nothing_extra() =>
             Assert.DoesNotContain("tangled", Assert.Single(Cycles("OrderService")).ToWarningText());
+
+        [Fact]
+        public void The_browser_gets_may_calls_and_possible_loops_apart_from_the_certain_ones()
+        {
+            var json = SamplePaths.Analyze(typeof(MayCallTests).Assembly.Location);
+            static bool Is(System.Text.Json.JsonElement id, string method) => id.GetString()!.StartsWith(Ns + method + "(");
+
+            // [from, to] as positions in methodGraph.nodes: a large library has ~100k of them, too many to repeat the ids
+            var nodes = json.GetProperty("methodGraph").GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("id")).ToList();
+            Assert.Contains(json.GetProperty("mayCalls").EnumerateArray(), e => Is(nodes[e[0].GetInt32()], "OrderService.Place") && Is(nodes[e[1].GetInt32()], "PaymentService.Pay"));
+            Assert.DoesNotContain(json.GetProperty("methodGraph").GetProperty("edges").EnumerateArray(), e => Is(e.GetProperty("from"), "OrderService.Place"));
+            var hub = Assert.Single(json.GetProperty("possibleDeadlocks").EnumerateArray(), c => c.GetProperty("loop").EnumerateArray().Any(m => Is(m, "Hub.Spin")));
+            Assert.Equal(4, hub.GetProperty("tangled").GetInt32());
+            Assert.DoesNotContain(json.GetProperty("deadlocks").EnumerateArray(), c => c.EnumerateArray().Any(m => Is(m, "Hub.Spin")));
+        }
+
+        [Fact]
+        public void Names_that_differ_only_in_case_do_not_stop_the_analysis()
+        {
+            var json = SamplePaths.Analyze(typeof(MayCallTests).Assembly.Location);
+            Assert.NotEmpty(json.GetProperty("mayCalls").EnumerateArray());
+        }
 
         [Fact]
         public void A_constructor_with_only_a_may_call_gets_a_node_but_no_metrics_entry()

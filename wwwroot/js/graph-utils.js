@@ -225,5 +225,41 @@
         return Math.abs(a.x - b.x) < (a.w + b.w) / 2 && Math.abs(a.y - b.y) < (a.h + b.h) / 2;
     }
 
-    return { bfsLevels, reachableDepth, depthChoices, layoutLayered, boxesOverlap };
+    /**
+     * The levels of the call graph around one method: callees at +depth, callers at -depth, at most maxNodes. When they do not all fit,
+     * the certain calls are placed first and "may calls" only fill the room left, so a widely implemented interface cannot hide a caller.
+     * graph = { calleesOf, callersOf, isMay(from, to) }, opts = { depth, callees, callers, maxNodes }.
+     */
+    function callLevels(center, graph, opts) {
+        const directions = [];
+        if (opts.callees) directions.push({ sign: 1, next: (id) => graph.calleesOf.get(id), may: (id, n) => graph.isMay(id, n) });
+        if (opts.callers) directions.push({ sign: -1, next: (id) => graph.callersOf.get(id), may: (id, n) => graph.isMay(n, id) });
+        const run = (certainOnly) => {
+            const levels = new Map([[center, 0]]);
+            let truncated = false;
+            for (const d of directions) {
+                const next = certainOnly ? (id) => (d.next(id) || []).filter(n => !d.may(id, n)) : d.next;
+                truncated = bfsLevels([center], next, opts.depth, { levels, sign: d.sign, maxNodes: opts.maxNodes }).truncated || truncated;
+            }
+            return { levels, truncated };
+        };
+        const all = run(false);
+        if (!all.truncated) return all;
+        const { levels } = run(true);
+        for (const d of directions) {
+            const queue = [...levels].filter(([, l]) => l * d.sign >= 0).sort((a, b) => Math.abs(a[1]) - Math.abs(b[1]));
+            for (let i = 0; i < queue.length && levels.size < opts.maxNodes; i++) {
+                const [id, level] = queue[i], depth = Math.abs(level) + 1;
+                if (depth > opts.depth) continue;
+                for (const n of (d.next(id) || [])) {
+                    if (levels.has(n) || levels.size >= opts.maxNodes) continue;
+                    levels.set(n, d.sign * depth);
+                    queue.push([n, d.sign * depth]);
+                }
+            }
+        }
+        return { levels, truncated: true };
+    }
+
+    return { bfsLevels, callLevels, reachableDepth, depthChoices, layoutLayered, boxesOverlap };
 });
