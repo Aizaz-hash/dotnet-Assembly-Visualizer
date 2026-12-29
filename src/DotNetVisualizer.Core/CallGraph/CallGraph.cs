@@ -35,6 +35,8 @@ public sealed class CallGraph
     /// run time, so these are kept apart from <see cref="CallPairs"/>.
     /// </summary>
     public List<(string From, string To)> MayCallPairs { get; init; } = new();
+    /// <summary>True when <see cref="MayCallPairs"/> stopped at its limit, so loops through the rest are not reported.</summary>
+    public bool MayCallsTruncated { get; init; }
     /// <summary>method id -> label and owning class</summary>
     public Dictionary<string, (string Name, string Class)> MethodDisplay { get; init; } = new();
     public Dictionary<(RiskyApiRule Rule, string Api), RiskHit> RiskHits { get; init; } = new();

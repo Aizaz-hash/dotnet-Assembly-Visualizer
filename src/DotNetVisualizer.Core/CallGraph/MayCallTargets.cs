@@ -42,7 +42,7 @@ internal sealed class MayCallTargets
             else
             {
                 // the implementation is looked for from the class that declares the interface, up through its base classes
-                int declarer = chain.FindIndex(t => Declares(t, declaring));
+                int declarer = chain.FindIndex(t => Declares(t, declaring, new HashSet<TypeDefinitionHandle>()));
                 for (int i = declarer; i >= 0 && i < chain.Count && slot.IsNil; i++)
                     slot = Implementation(chain[i], called);
             }
@@ -80,13 +80,14 @@ internal sealed class MayCallTargets
         return generic.Kind == HandleKind.TypeDefinition ? (TypeDefinitionHandle)generic : default;
     }
 
-    private bool Declares(TypeDefinitionHandle type, TypeDefinitionHandle wanted)
+    private bool Declares(TypeDefinitionHandle type, TypeDefinitionHandle wanted, HashSet<TypeDefinitionHandle> seen)
     {
+        if (!seen.Add(type)) return false;   // a damaged file must not loop, and a shared base interface is searched once
         foreach (var handle in _reader.GetTypeDefinition(type).GetInterfaceImplementations())
         {
             var declared = _reader.GetInterfaceImplementation(handle).Interface;
             if (declared.Kind == HandleKind.TypeDefinition &&
-                ((TypeDefinitionHandle)declared == wanted || Declares((TypeDefinitionHandle)declared, wanted)))
+                ((TypeDefinitionHandle)declared == wanted || Declares((TypeDefinitionHandle)declared, wanted, seen)))
                 return true;
         }
         return false;

@@ -17,7 +17,7 @@ public static class CallGraphReader
     /// </summary>
     /// <param name="hashBodies">Also hash every method body (see <see cref="Checks.Fingerprints.OfMethodBody"/>), for comparing two builds.</param>
     /// <param name="mark">Called after each stage with its name (the web app uses it for its timing report).</param>
-    public static CallGraph Read(PEReader peReader, MetadataReader mdReader, Action<string>? mark = null, bool hashBodies = false)
+    public static CallGraph Read(PEReader peReader, MetadataReader mdReader, Action<string>? mark = null, bool hashBodies = false, int maxMayCalls = 250_000)
     {
         int skippedTypes = 0, skippedMethods = 0, skippedInterfaces = 0, unreadableBodies = 0;
         var inheritanceNodes = new List<InheritanceNode>();
@@ -403,14 +403,19 @@ public static class CallGraphReader
         // Implementations are resolved after the scan: every method has its id by then.
         var mayCallPairs = new List<(string From, string To)>();
         var mayCallTargets = new MayCallTargets(mdReader);
+        bool mayCallsTruncated = false;   // callers x implementations can reach millions, so the list has a limit
         foreach (var (caller, called) in virtualCallSites)
         {
+            if (mayCallsTruncated) break;
             try
             {
                 foreach (var target in mayCallTargets.Of(called))
                     if (tokenToUniqueMethodIdMap.TryGetValue(target, out var to) && !to.Equals(caller, StringComparison.OrdinalIgnoreCase)
                         && edgeKeySet.Add($"{caller}|{to}"))        // a pair that is already a certain call stays only that
+                    {
+                        if (mayCallPairs.Count >= maxMayCalls) { mayCallsTruncated = true; break; }
                         mayCallPairs.Add((caller, to));
+                    }
             }
             catch
             {
@@ -439,6 +444,7 @@ public static class CallGraphReader
             MethodEdges = methodEdges,
             CallPairs = callPairs,
             MayCallPairs = mayCallPairs,
+            MayCallsTruncated = mayCallsTruncated,
             MethodDisplay = methodDisplay,
             RiskHits = riskHits,
             MethodMetrics = methodMetrics,

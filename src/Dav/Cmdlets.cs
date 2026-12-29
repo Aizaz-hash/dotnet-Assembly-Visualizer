@@ -100,6 +100,7 @@ namespace Dav
             {
                 var file = ResolveFile(p);
                 var graph = Read(file, () => AssemblyFile.ReadGraph(file));
+                if (graph.MayCallsTruncated) WriteWarning($"{file}: too many possible calls through interfaces and abstract methods; only the first {graph.MayCallPairs.Count} were checked for loops.");
                 foreach (var cycle in Output.Cycles(file, graph))
                 {
                     WriteWarning(Environment.NewLine + Output.WarningText(cycle));
