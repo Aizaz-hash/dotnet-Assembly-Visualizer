@@ -3,18 +3,26 @@ namespace DotNetVisualizer.Core.Checks;
 /// <summary>One possible circular dependency: the classes and the methods that take part, each listed once and in call order.</summary>
 public sealed record CircularDependency(IReadOnlyList<string> Classes, IReadOnlyList<string> Methods)
 {
+    /// <summary>True when the loop needs a "may call" edge, so it only closes if that implementation is the one that runs.</summary>
+    public bool ThroughMayCall { get; init; }
+
+    /// <summary>For such a loop, how many methods are in loops that share methods with it; only the shortest is listed. 0 for a certain loop.</summary>
+    public int TangledMethods { get; init; }
+
     public const string WarningTitle = "[WARNING] Possible Circular Dependency Detected";
     public const string WarningText = "Warning: These classes and methods contain a possible circular dependency.";
 
     /// <summary>The warning as a person reads it (names only; no graph dump).</summary>
     public string ToWarningText()
     {
-        var lines = new List<string> { WarningTitle, "", "Classes:" };
+        var lines = new List<string> { ThroughMayCall ? WarningTitle + " (through a may-call edge)" : WarningTitle, "", "Classes:" };
         lines.AddRange(Classes.Select(c => "  - " + c));
         lines.Add("");
         lines.Add("Methods:");
         lines.AddRange(Methods.Select(m => "  - " + m));
         lines.Add("");
+        if (TangledMethods > Methods.Count)
+            lines.Add($"{TangledMethods} methods are tangled together through may-call edges; this is the shortest loop.");
         lines.Add(WarningText);
         return string.Join(Environment.NewLine, lines);
     }
@@ -22,6 +30,15 @@ public sealed record CircularDependency(IReadOnlyList<string> Classes, IReadOnly
 
 public static class CircularDependencyReport
 {
+    /// <summary>The certain cycles of a graph, followed by the ones that need a "may call" edge.</summary>
+    public static List<CircularDependency> Find(CallGraph graph)
+    {
+        var certain = Build(graph, new CircularDependencyDetectorService().DetectCycles(graph.BuildAdjacencyList()));
+        foreach (var (loop, tangled) in graph.FindPossibleCycles())
+            certain.AddRange(Build(graph, new[] { loop }).Select(c => c with { ThroughMayCall = true, TangledMethods = tangled }));
+        return certain;
+    }
+
     /// <summary>
     /// Turns the chains the detector found (A -> B -> C -> A, the first element repeated at the end) into reports. The same cycle can be
     /// found from different starting points, so a cycle is identified by its members in call order starting from the smallest id; each is reported once.

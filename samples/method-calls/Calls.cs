@@ -17,7 +17,7 @@ namespace Samples.MethodCalls
     //   Math.Factorial calls itself                                                     direct recursion is NOT a circular dependency
     // KNOWN LIMITATION (documented, not hidden): a call through an interface or a delegate points at the interface / delegate, not at
     // every implementation, and the analysis only keeps edges to methods of this assembly's classes:
-    //   Dispatcher.Go(IWorker) calls worker.Work()          NO edge (not to IWorker.Work and not to Worker.Work)
+    //   Dispatcher.Go(IWorker) calls worker.Work()          no certain edge; "may call" Worker.Work
     //   Dispatcher.ViaDelegate(Action) calls action()       NO edge
     // Result type: informational structure (nothing here is a finding).
     // ---------------------------------------------------------------------------------------------------------------------
