@@ -1,4 +1,4 @@
-# Dotnet Assembly Visualizer
+# dotnet Assembly Visualizer
 
 Understand a .NET assembly in seconds - what it is, how its parts depend on each other, who calls what (with the decompiled C# next to it), what looks risky, what changed between two versions and which of its dependencies have known vulnerabilities - without loading or running it.
 
