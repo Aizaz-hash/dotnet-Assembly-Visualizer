@@ -35,7 +35,7 @@
         const m = {
             typeNodes: new Map(), basesOf: new Map(), derivedOf: new Map(), nsOf: new Map(), typesByNs: new Map(),
             methodById: new Map(), methodsByClass: new Map(), calleesOf: new Map(), callersOf: new Map(), edgeCounts: new Map(),
-            cycles: [], cyclesOfMethod: new Map(), cyclicEdges: new Set()
+            cycles: [], cyclesOfMethod: new Map(), cyclicEdges: new Set(), mayEdges: new Set()
         };
 
         (inheritance.nodes || []).forEach(n => m.typeNodes.set(n.id, n));
@@ -75,8 +75,11 @@
         });
         m.methodsByClass.forEach(list => list.sort((a, b) => a.name.localeCompare(b.name)));
 
-        // duplicate call edges become one edge with a count
-        (graph.edges || []).forEach(e => {
+        // duplicate call edges become one edge with a count; a "may call" is an edge of the same graph, marked in mayEdges
+        const nodes = graph.nodes || [];
+        const mayCalls = (d.mayCalls || []).map(([from, to]) => ({ from: nodes[from].id, to: nodes[to].id }));
+        mayCalls.forEach(e => m.mayEdges.add(e.from + SEP + e.to));
+        (graph.edges || []).concat(mayCalls).forEach(e => {
             const key = e.from + SEP + e.to;
             m.edgeCounts.set(key, (m.edgeCounts.get(key) || 0) + 1);
             if (m.edgeCounts.get(key) === 1) {
@@ -89,31 +92,36 @@
 
         // circular chains: drop duplicates of the same cycle that merely start at a different method
         const seen = new Set();
-        (d.deadlocks || []).forEach(raw => {
+        const addCycle = (raw, extra) => {
             if (!raw || raw.length === 0) return;
             const body = raw.length > 1 && raw[0] === raw[raw.length - 1] ? raw.slice(0, -1) : raw.slice();
             const key = canonicalKey(body);
             if (seen.has(key)) return;
             seen.add(key);
             const idx = m.cycles.length;
-            m.cycles.push({ body });
+            m.cycles.push(Object.assign({ body }, extra));
             body.forEach((id, i) => {
                 if (!m.cyclesOfMethod.has(id)) m.cyclesOfMethod.set(id, []);
                 m.cyclesOfMethod.get(id).push(idx);
                 m.cyclicEdges.add(id + SEP + body[(i + 1) % body.length]);
             });
-        });
+        };
+        (d.deadlocks || []).forEach(raw => addCycle(raw));
+        // after the certain ones, so their numbers do not change
+        (d.possibleDeadlocks || []).forEach(c => addCycle(c.loop, { possible: true, tangled: c.tangled }));
         return m;
     }
 
     /**
      * What Method View tells the user about circular dependencies for a method.
-     * Returns null when the method is in no cycle, else { count, first, others } where `first` is the cycle to open.
+     * Returns null when the method is in no cycle, else { count, first, others, possibleOnly } where `first` is the cycle to open
+     * and `possibleOnly` says that every one of them needs a "may call".
      */
     function cycleInfo(model, methodId) {
         const list = (model.cyclesOfMethod.get(methodId) || []);
         if (!list.length) return null;
-        return { count: list.length, first: list[0], others: list.slice(1) };
+        const possibleOnly = list.every(i => !!(model.cycles && model.cycles[i] && model.cycles[i].possible));
+        return { count: list.length, first: list[0], others: list.slice(1), possibleOnly };
     }
 
     /** Choosing a class or a method opens the Code Navigator (it shows the class's inheritance or the method's calls, with the code). */
@@ -172,6 +180,7 @@
             if (d.unreadableBodies) bits.push('the code of ' + n(d.unreadableBodies, 'method'));
             parts.push('could not read ' + bits.join(', ') + ' (damaged, packed or protected metadata?), so the results are incomplete');
         }
+        if (d.mayCallsTruncated) parts.push('there are too many possible calls through interfaces and abstract methods, so only the first ones were checked and some possible loops may be missing');
         return parts.length ? parts.join('; ') + '.' : '';
     }
 

@@ -50,7 +50,7 @@
         ];
         if (s.metrics) cards.push({ key: 'complexity', num: s.metrics.averageComplexity, label: 'Average complexity', view: 'metrics', hint: 'highest ' + s.metrics.maxComplexity + ' - open Metrics', tone: s.metrics.maxComplexity > 20 ? 'warn' : '' });
         cards.push({ key: 'unreferenced', num: s.unreferenced, label: 'Unreferenced methods', view: 'metrics', hint: 'candidates for removal - open Metrics' });
-        cards.push({ key: 'cycles', num: s.cycles, label: 'Circular call chains', view: 'cycles', hint: 'open Circular Dependencies', tone: s.cycles ? 'warn' : '' });
+        cards.push({ key: 'cycles', num: s.cycles, label: 'Circular call chains', view: 'cycles', hint: (s.possibleCycles ? s.possibleCycles + ' only possible - ' : '') + 'open Circular Dependencies', tone: s.cycles ? 'warn' : '' });
         cards.push({ key: 'risky', num: s.risky, label: 'Risky API uses', view: 'risky', hint: 'leads for a security review - open Risky APIs', tone: s.risky ? 'warn' : '' });
 
         const v = s.vuln || { state: 'none' };

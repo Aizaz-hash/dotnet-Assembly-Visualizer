@@ -101,6 +101,30 @@ test('the whole user interface, in a real browser', { skip: skipReason || false,
         }
     });
 
+    await t.test('may calls: dotted and labelled in the call graph, and a loop that needs one is marked possible', async () => {
+        // the test assembly itself holds the shapes (MayCallShapes in MayCallTests.cs)
+        await b.openAssembly(join(samplesDir, '..', 'DotNetVisualizer.Web.Tests.dll'));
+        const r = await b.evaluate(`(async () => {
+            const id = [...methodById.keys()].find(k => k.startsWith('DotNetVisualizer.Web.Tests.MayCallShapes.OrderService.Place('));
+            selectMethod(id); await UI.until(() => callNetwork);
+            const edges = callNetwork.body.data.edges.get().filter(e => e.from === id);
+            const out = { edge: edges.map(e => [e.label, e.dashes]), stats: byId('callStats').textContent, bar: byId('contextBar').innerText, note: byId('methodNote').innerText };
+            byId('tabCycles').click(); await UI.w(400);
+            out.badge = document.getElementById('cycleCount').title;
+            const cls = methodById.get(id).parentClass; navigate({ view: 'navigator', type: cls, method: null }); await UI.w(400);
+            out.classBar = document.getElementById('contextBar').innerText;
+            byId('tabCycles').click(); selectMethod(id); byId('tabCycles').click(); await UI.w(400);
+            out.rows = [...document.querySelectorAll('#cycleList .cyc-item')].map(x => x.innerText); out.detail = byId('cycleChain').innerText;
+            return out; })()`);
+        assert.deepEqual(r.edge, [['may call', [2, 4]]]);
+        assert.match(r.stats, /may call/); assert.match(r.bar, /possible circular dependency/i); assert.match(r.note, /possible circular dependency/);
+        assert.ok(r.rows.length >= 1 && r.rows.every(x => /possible/i.test(x)), 'chains through Place: ' + r.rows.join(' | '));
+        assert.match(r.detail, /only closes if that implementation/);
+        assert.match(r.badge, /possible\)/, 'tab badge tooltip');
+        assert.match(r.classBar, /possible circular chain/i, 'class warning bar');
+        expectNone(await b.evaluate('UI.errors'), 'script errors');
+    });
+
     await t.test('navigation sequences: class, inheritance, methods, code, cycles, related class, back and forward', async () => {
         await b.openAssembly(FILES.Inheritance());
         let r = await b.evaluate('(async () => { const s = await UI.sequences(); await s.inhSequences(); return s.result(); })()'); expectNone(r.bad, 'inheritance sequences'); assert.ok(r.checks >= 6, r.checks + ' checks ran');

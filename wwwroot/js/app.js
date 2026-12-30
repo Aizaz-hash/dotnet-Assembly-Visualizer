@@ -31,6 +31,7 @@ let callersOf = new Map();         // methodId -> [methodId]
 let edgeCounts = new Map();        // "from\u0001to" -> count
 let cycles = [];                   // [{ body: [methodId...] }]  (deduplicated, rotation-normalised)
 let cyclesOfMethod = new Map();    // methodId -> [cycle index]
+let mayEdges = new Set();          // "from<SEP>to" of the calls on an interface or abstract method
 let cyclicEdges = new Set();       // "from\u0001to"
 
 // Navigation state
@@ -189,7 +190,18 @@ function buildIndexes() {
     const m = AnalysisModel.build(rawAssemblyData);
     typeNodes = m.typeNodes; basesOf = m.basesOf; derivedOf = m.derivedOf; nsOf = m.nsOf; typesByNs = m.typesByNs;
     methodById = m.methodById; methodsByClass = m.methodsByClass; calleesOf = m.calleesOf; callersOf = m.callersOf;
-    edgeCounts = m.edgeCounts; cycles = m.cycles; cyclesOfMethod = m.cyclesOfMethod; cyclicEdges = m.cyclicEdges;
+    edgeCounts = m.edgeCounts; cycles = m.cycles; cyclesOfMethod = m.cyclesOfMethod; cyclicEdges = m.cyclicEdges; mayEdges = m.mayEdges;
+}
+
+// True when every circular chain through the method needs a "may call".
+function isPossibleOnly(methodId) {
+    const info = AnalysisModel.cycleInfo({ cyclesOfMethod, cycles }, methodId);
+    return !!info && info.possibleOnly;
+}
+
+function chainCountText(label) {
+    const possible = cycles.filter(c => c.possible).length;
+    return `${cycles.length} ${label}${cycles.length === 1 ? '' : 's'}${possible ? ` (${possible} possible)` : ''}`;
 }
 
 // ============================================================================
@@ -210,7 +222,7 @@ function makeTreeNode(opt) {
     if (opt.tag) row.appendChild(el('span', 't-tag', opt.tag));
     if (opt.cycleCount) {
         const b = el('span', 't-badge-cycle', '⚠');
-        b.title = `Part of ${opt.cycleCount} circular call chain${opt.cycleCount === 1 ? '' : 's'} - click to view`;
+        b.title = `Part of ${opt.cycleCount}${opt.cyclePossible ? ' possible' : ''} circular call chain${opt.cycleCount === 1 ? '' : 's'} - click to view`;
         b.onclick = (e) => { e.stopPropagation(); if (opt.onCycleClick) opt.onCycleClick(); };
         row.appendChild(b);
     }
@@ -328,6 +340,7 @@ function methodOpt(m) {
         label: m.name,
         title: m.id,
         cycleCount: n,
+        cyclePossible: isPossibleOnly(m.id),
         onCycleClick: () => navigate({ view: 'cycles', type: m.parentClass, method: m.id, cycleIdx: 0 }),
         onSelect: () => selectMethod(m.id)
     };
@@ -547,7 +560,7 @@ function applyState() {
 function cycleLink(methodId) {
     const n = (cyclesOfMethod.get(methodId) || []).length;
     if (!n) return null;
-    const a = el('span', 'cycle-link', `⚠ Circular Dependency Detected${n > 1 ? ` (${n})` : ''}`);
+    const a = el('span', 'cycle-link', `⚠ ${isPossibleOnly(methodId) ? 'Possible ' : ''}Circular Dependency Detected${n > 1 ? ` (${n})` : ''}`);
     a.title = 'Show the circular call chain(s) this method belongs to';
     a.onclick = () => { const m = methodById.get(methodId); navigate({ view: 'cycles', type: m ? m.parentClass : state.type, method: methodId, cycleIdx: 0 }); };
     return a;
@@ -583,18 +596,20 @@ function renderContextBar() {
         mLink.title = method.id + ' - show its callers and callees';
         mLink.onclick = () => navigate({ view: 'navigator', type: method.parentClass, method: method.id });
         bar.appendChild(mLink);
-        const info = AnalysisModel.cycleInfo({ cyclesOfMethod }, method.id);
+        const info = AnalysisModel.cycleInfo({ cyclesOfMethod, cycles }, method.id);
         if (info) {
-            const warn = el('span', 'cb-cycle', '⚠ circular dependency' + (info.count > 1 ? ' (' + info.count + ')' : ''));
+            const warn = el('span', 'cb-cycle', (info.possibleOnly ? '⚠ possible circular dependency' : '⚠ circular dependency') + (info.count > 1 ? ' (' + info.count + ')' : ''));
             warn.title = 'This method is part of a circular call chain - click to see it';
             warn.onclick = () => navigate({ view: 'cycles', cycleIdx: 0 });
             bar.appendChild(warn);
         }
     }
     else {
-        const n = AnalysisModel.cycleChains({ type: typeId, method: null, cycleAll: false }, { cycles, methodsByClass }).chains.length;
+        const chains = AnalysisModel.cycleChains({ type: typeId, method: null, cycleAll: false }, { cycles, methodsByClass }).chains;
+        const n = chains.length;
         if (n) {
-            const warn = el('span', 'cb-cycle', '⚠ in ' + n + ' circular chain' + (n === 1 ? '' : 's'));
+            const possible = chains.every(c => cycles[c.index].possible) ? 'possible ' : '';
+            const warn = el('span', 'cb-cycle', '⚠ in ' + n + ' ' + possible + 'circular chain' + (n === 1 ? '' : 's'));
             warn.title = 'Some methods of this class are part of a circular call chain - click to see the chains through this class';
             warn.onclick = () => navigate({ view: 'cycles', cycleIdx: 0 });
             bar.appendChild(warn);
@@ -657,7 +672,7 @@ function renderTitle() {
 
     if (state.view === 'cycles') {
         t.appendChild(el('span', 'vt-name', 'Circular Dependencies'));
-        t.appendChild(el('span', 'vt-sub', `${cycles.length} distinct circular call chain${cycles.length === 1 ? '' : 's'} in ${currentAssemblyName}`));
+        t.appendChild(el('span', 'vt-sub', `${chainCountText('distinct circular call chain')} in ${currentAssemblyName}`));
         return;
     }
     if (inMode('calls')) {
@@ -1007,16 +1022,14 @@ function nodeStyle(id, selected) {
         id, label, shape: 'box', margin: 10,
         borderWidth: selected ? 3 : 1.5,
         color, font: { face: 'Segoe UI, sans-serif', size: 14, multi: false, color: cyclic ? C.fontBad : C.font },
-        title: `${info.className}.${info.name}${cyclic ? '\n⚠ part of a circular call chain' : ''}${info.external ? '\n(external / not in this assembly)' : ''}`
+        title: `${info.className}.${info.name}${cyclic ? `\n⚠ part of a ${isPossibleOnly(id) ? 'possible ' : ''}circular call chain` : ''}${info.external ? '\n(external / not in this assembly)' : ''}`
     };
 }
 
 function buildCallGraph(center, depth, wantCallers, wantCallees) {
     // Same traversal as the Inheritance view: depth 0 = the selected method, a method appears once at its shortest distance.
-    const levels = new Map([[center, 0]]);
-    let truncated = false;
-    if (wantCallees) truncated = GraphUtils.bfsLevels([center], (id) => calleesOf.get(id), depth, { levels, sign: 1, maxNodes: MAX_CALL_NODES }).truncated || truncated;
-    if (wantCallers) truncated = GraphUtils.bfsLevels([center], (id) => callersOf.get(id), depth, { levels, sign: -1, maxNodes: MAX_CALL_NODES }).truncated || truncated;
+    const { levels, truncated } = GraphUtils.callLevels(center, { calleesOf, callersOf, isMay: (from, to) => mayEdges.has(from + SEP + to) },
+        { depth, callees: wantCallees, callers: wantCallers, maxNodes: MAX_CALL_NODES });
 
     const nodes = [], edges = [];
     levels.forEach((lvl, id) => {
@@ -1030,11 +1043,12 @@ function buildCallGraph(center, depth, wantCallers, wantCallees) {
             const key = id + SEP + c;
             const count = edgeCounts.get(key) || 1;
             const cyc = cyclicEdges.has(key);
+            const may = mayEdges.has(key);
             edges.push({
                 from: id, to: c, arrows: 'to',
-                label: count > 1 ? `×${count}` : undefined,
+                label: may ? 'may call' : count > 1 ? `×${count}` : undefined,
                 color: cyc ? { color: Theme.colors().edgeBad, highlight: Theme.colors().edgeBadH } : { color: Theme.colors().edgeM, highlight: Theme.colors().edgeMH },
-                dashes: cyc ? [7, 4] : false,
+                dashes: may ? [2, 4] : cyc ? [7, 4] : false,     // dotted: only the run time knows whether this call happens
                 width: cyc ? 2 : 1,
                 font: { size: 10, color: Theme.colors().label, strokeWidth: 3, strokeColor: Theme.colors().labelStroke },
                 smooth: (levels.get(id) >= levels.get(c))
@@ -1054,7 +1068,9 @@ function renderMethodNote() {
     note.innerHTML = '';
     const n = inMode('calls') ? (cyclesOfMethod.get(state.method) || []).length : 0;
     if (!n) { note.style.display = 'none'; return; }
-    note.appendChild(document.createTextNode('This method may have a circular dependency. Click '));
+    note.appendChild(document.createTextNode(isPossibleOnly(state.method)
+        ? 'This method has a possible circular dependency, through a call on an interface or abstract method. Click '
+        : 'This method may have a circular dependency. Click '));
     const link = el('a', 'mn-link', 'Circular Dependency View');
     link.href = '#';
     link.title = 'Show the ' + n + ' circular call chain' + (n === 1 ? '' : 's') + ' through this method';
@@ -1098,8 +1114,11 @@ function renderCallsGraph() {
     refreshCallDepthOptions();
     const depth = callDepthValue();
     const g = buildCallGraph(state.method, depth, byId('optCallers').checked, byId('optCallees').checked);
-    const callees = (calleesOf.get(state.method) || []).length, callers = (callersOf.get(state.method) || []).length;
-    byId('callStats').textContent = `${g.nodes.length} methods · ${g.edges.length} calls · ${callers} direct caller${callers === 1 ? '' : 's'}, ${callees} direct callee${callees === 1 ? '' : 's'}` + ` · depth ${depth >= 1000 ? "all" : depth}` +
+    // "direct" counts are the certain calls; may calls are counted separately
+    const callees = (calleesOf.get(state.method) || []).filter(c => !mayEdges.has(state.method + SEP + c)).length;
+    const callers = (callersOf.get(state.method) || []).filter(c => !mayEdges.has(c + SEP + state.method)).length;
+    const may = g.edges.filter(e => mayEdges.has(e.from + SEP + e.to)).length;
+    byId('callStats').textContent = `${g.nodes.length} methods · ${g.edges.length - may} calls${may ? ` · ${may} may call` : ''} · ${callers} direct caller${callers === 1 ? '' : 's'}, ${callees} direct callee${callees === 1 ? '' : 's'}` + ` · depth ${depth >= 1000 ? "all" : depth}` +
         (g.truncated ? ` · limited to ${MAX_CALL_NODES} nodes - lower the depth`
             : (g.reached < depth ? ` · nothing deeper than ${g.reached} level${g.reached === 1 ? '' : 's'}` : ''));
 
@@ -1128,7 +1147,10 @@ function renderCallsGraph() {
         chips = [];
         g.nodes.filter(n => cyclesOfMethod.has(n.id)).slice(0, MAX_CHIPS).forEach(n => {
             const isMain = n.id === state.method;
-            const chip = el('div', 'cyc-chip' + (isMain ? ' main' : ''), isMain ? '⚠ Circular Dependency Detected' : '⚠ Circular');
+            const possible = isPossibleOnly(n.id);
+            const chip = el('div', 'cyc-chip' + (isMain ? ' main' : ''), isMain
+                ? (possible ? '⚠ Possible Circular Dependency' : '⚠ Circular Dependency Detected')
+                : (possible ? '⚠ Possible circular' : '⚠ Circular'));
             chip.title = 'Click to view the circular call chain(s) through this method';
             chip.onclick = () => { const m = methodById.get(n.id); navigate({ view: 'cycles', type: m ? m.parentClass : state.type, method: n.id, cycleIdx: 0 }); };
             layer.appendChild(chip);
@@ -1255,7 +1277,7 @@ function renderCycles() {
         const pos = positionOf.get(it);
         const row = el('div', 'cyc-item' + (pos === state.cycleIdx ? ' selected' : ''));
         const top = el('div', 'ci-top');
-        top.appendChild(el('span', null, `Chain #${it.index + 1}`));
+        top.appendChild(el('span', null, `Chain #${it.index + 1}${cycles[it.index].possible ? ' · possible' : ''}`));
         top.appendChild(el('span', null, `${it.body.length} call${it.body.length === 1 ? '' : 's'}`));
         row.appendChild(top);
         row.appendChild(el('div', 'ci-path', it.body.concat([it.body[0]]).map(m => methodInfo(m).name.replace(/\(.*$/, '') + '()').join(' → ')));
@@ -1264,10 +1286,10 @@ function renderCycles() {
     });
 
     const active = items[state.cycleIdx];
-    renderCycleDetail(active.body, chain, canvas);
+    renderCycleDetail(active.body, chain, canvas, cycles[active.index]);
 }
 
-function renderCycleDetail(body, chain, canvas) {
+function renderCycleDetail(body, chain, canvas, cycle) {
     // Text chain: A → B → C → A, with the start and the loop-back marked.
     body.forEach((id, i) => {
         const step = el('span', 'chain-step');
@@ -1282,6 +1304,10 @@ function renderCycleDetail(body, chain, canvas) {
     back.appendChild(methodToken(body[0], 'start'));
     back.appendChild(el('span', 'chain-note loop', '↺ loops back to start'));
     chain.appendChild(back);
+    if (cycle.possible) {
+        const more = cycle.tangled > body.length ? ` ${cycle.tangled} methods are tangled together this way; this is the shortest loop.` : '';
+        chain.appendChild(el('div', 'chain-possible', 'Possible: this chain goes through a call on an interface or abstract method, so it only closes if that implementation is the one that runs.' + more));
+    }
 
     // Graph: nodes on a circle, clockwise from the top; start node highlighted.
     const n = body.length;
@@ -1299,11 +1325,12 @@ function renderCycleDetail(body, chain, canvas) {
     const edges = body.map((id, i) => {
         const to = body[(i + 1) % n];
         const closing = i === n - 1;
+        const may = mayEdges.has(id + SEP + to);
         return {
             from: id, to, arrows: 'to', width: 2.5,
-            label: closing ? `${i + 1} ↺` : String(i + 1),
+            label: (closing ? `${i + 1} ↺` : String(i + 1)) + (may ? ' may call' : ''),
             color: { color: Theme.colors().edgeBad, highlight: Theme.colors().edgeBadH },
-            dashes: closing ? [7, 4] : false,
+            dashes: may ? [2, 4] : closing ? [7, 4] : false,
             font: { size: 13, color: Theme.colors().fontBad, strokeWidth: 3, strokeColor: Theme.colors().labelStroke },
             smooth: n === 1 ? { type: 'curvedCW', roundness: 0.6 } : { type: 'curvedCW', roundness: 0.18 }
         };
@@ -1419,7 +1446,7 @@ function activateAssembly(name) {
     byId('searchBox').disabled = false;
     byId('searchBox').value = '';
     const badge = byId('cycleCount');
-    setTabBadge(badge, cycles.length, cycles.length + ' circular call chain' + (cycles.length === 1 ? '' : 's'));
+    setTabBadge(badge, cycles.length, chainCountText('circular call chain'));
 
     // a newly opened assembly starts at the overview; picking a class or method then opens Inheritance / Method Calls
     state = { view: 'overview', ovTab: 'summary', type: null, method: null, cycleAll: false, cycleIdx: 0, inhMode: state.inhMode, inhFormat: state.inhFormat };
@@ -1429,7 +1456,7 @@ function activateAssembly(name) {
     vulnCall('vulnOnAssemblyChanged');
     vulnCall('riskyOnAssemblyChanged');
     applyState();
-    setStatus(`${name}: ${rawAssemblyData.classes.length} types, ${rawAssemblyData.methodGraph.nodes.length} methods, ${cycles.length} circular chain${cycles.length === 1 ? '' : 's'}`);
+    setStatus(`${name}: ${rawAssemblyData.classes.length} types, ${rawAssemblyData.methodGraph.nodes.length} methods, ${chainCountText('circular chain')}`);
 }
 
 // ---------- global loading overlay (upload -> parse -> draw) ----------
@@ -1558,7 +1585,7 @@ async function loadFile(file, opts = {}) {
         const obfuscated = AnalysisModel.describeObfuscation(data.obfuscation);
         if (obfuscated) showMessage('"' + file.name + '": ' + obfuscated, 'info');
         const verb = opts.reload ? 'Reloaded' : 'Parsed';
-        showMessage(`${verb} ${data.classes.length} types, ${data.methodGraph.nodes.length} methods, ${cycles.length} circular chain${cycles.length === 1 ? '' : 's'}.` +
+        showMessage(`${verb} ${data.classes.length} types, ${data.methodGraph.nodes.length} methods, ${chainCountText('circular chain')}.` +
             (dropped ? ` The oldest assembly ("${dropped}") was removed from the list (limit ${MAX_LOADED_ASSEMBLIES}).` : ''), 'success');
         return true;
     } catch (err) {
