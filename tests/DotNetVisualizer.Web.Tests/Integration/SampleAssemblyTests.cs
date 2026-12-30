@@ -114,9 +114,9 @@ namespace DotNetVisualizer.Web.Tests.Integration
         }
 
         [Fact]
-        public void Known_limitation_calls_through_an_interface_or_a_delegate_are_not_edges()
+        public void Calls_through_an_interface_or_a_delegate_are_not_certain_edges()
         {
-            // documented in the README and in samples/method-calls: this test pins the limit so a change in behaviour is noticed and documented
+            // documented in the README and in samples/method-calls; the "may call" edges are separate, see MayCallTests
             var r = SamplePaths.Analyze(SamplePaths.MethodCalls);
             Assert.DoesNotContain(Calls(r), e => e.From.StartsWith("Samples.MethodCalls.Dispatcher.Go("));
             Assert.DoesNotContain(Calls(r), e => e.From.StartsWith("Samples.MethodCalls.Dispatcher.ViaDelegate("));

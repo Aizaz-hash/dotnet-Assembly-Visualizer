@@ -77,11 +77,12 @@ Format: **Issue · Severity · Location · Steps · Expected · Actual · Why it
 
 **QA-28 · Four tests were never run by CI** · Medium · test structure · *Fixed* - after the tests were split into `Unit` and `Integration` (CI runs them as two filtered runs by namespace), the class `ShippedCodeTests` stayed in the parent namespace, so neither filter selected it. Found by adding the two filtered counts (203 + 90 = 293) and comparing them with the full run (297). Fix: the class moved, and `TestStructureTests` fails if any test class is in neither namespace.
 
-**QA-11 · Calls through an interface, a base type or a delegate are not edges** · Medium · Method Calls, Circular Dependencies · ***Open (documented, pinned by a test)***
+**QA-11 · Calls through an interface, a base type or a delegate are not edges** · Medium · Method Calls, Circular Dependencies · ***Partly fixed (engine and PowerShell module; not yet in the web app)***
 - Steps: `samples/method-calls`, `Dispatcher.Go(IWorker)` calls `worker.Work()`.
 - Actual: no edge from `Go` to anything; so a cycle that runs through interface dispatch is not found.
 - Why: the largest source of false negatives in the call graph. It is stated in the README, in the sample and in a test that pins the behaviour.
 - Recommendation: register interface/abstract methods as nodes and add "may call" edges to implementations (class-hierarchy analysis), drawn differently so they are not mistaken for certain calls.
+- Done: "may call" edges from the caller to each implementation in the same assembly, kept apart from certain calls; loops that need one are reported as such. Left: drawing them in the web app. Delegates and generic interfaces are not covered.
 
 **QA-12 · Calls made by name (reflection) are invisible** · Medium · ***Open (inherent)*** - by definition a static tool cannot see them. Mitigated: Risky APIs now lists reflection and dynamic code generation as leads so the reader knows where the graph is blind.
 

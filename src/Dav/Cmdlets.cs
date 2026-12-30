@@ -11,6 +11,10 @@ namespace Dav
         public string Assembly { get; init; } = "";
         public IReadOnlyList<string> Classes { get; init; } = Array.Empty<string>();
         public IReadOnlyList<string> Methods { get; init; } = Array.Empty<string>();
+        /// <summary>True when the loop runs through a call on an interface or abstract method, so it depends on which implementation runs.</summary>
+        public bool ThroughMayCall { get; init; }
+        /// <summary>For such a loop, the number of methods in its tangle (only the shortest loop of a tangle is listed); 0 otherwise.</summary>
+        public int TangledMethods { get; init; }
     }
 
     /// <summary>A risky API lead with the file it was found in.</summary>
@@ -75,11 +79,10 @@ namespace Dav
 
         public static IEnumerable<CircularDependencyInfo> Cycles(string assembly, CallGraph graph)
         {
-            var chains = new CircularDependencyDetectorService().DetectCycles(graph.BuildAdjacencyList());
-            return CircularDependencyReport.Build(graph, chains).Select(c => new CircularDependencyInfo { Assembly = assembly, Classes = c.Classes, Methods = c.Methods });
+            return CircularDependencyReport.Find(graph).Select(c => new CircularDependencyInfo { Assembly = assembly, Classes = c.Classes, Methods = c.Methods, ThroughMayCall = c.ThroughMayCall, TangledMethods = c.TangledMethods });
         }
 
-        public static string WarningText(CircularDependencyInfo c) => new CircularDependency(c.Classes, c.Methods).ToWarningText();
+        public static string WarningText(CircularDependencyInfo c) => new CircularDependency(c.Classes, c.Methods) { ThroughMayCall = c.ThroughMayCall, TangledMethods = c.TangledMethods }.ToWarningText();
     }
 
     /// <summary>Lists the circular dependencies of an assembly. They are warnings: the command never fails because of them.</summary>
@@ -97,6 +100,7 @@ namespace Dav
             {
                 var file = ResolveFile(p);
                 var graph = Read(file, () => AssemblyFile.ReadGraph(file));
+                if (graph.MayCallsTruncated) WriteWarning($"{file}: too many possible calls through interfaces and abstract methods; only the first {graph.MayCallPairs.Count} were checked for loops.");
                 foreach (var cycle in Output.Cycles(file, graph))
                 {
                     WriteWarning(Environment.NewLine + Output.WarningText(cycle));
